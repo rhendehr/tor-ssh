@@ -1,0 +1,62 @@
+configs:
+  healthcheck:
+    content: |
+      #!/bin/bash
+      set -x
+      timeout 9 torsocks nc -z $(cat /var/lib/tor/ssh/hostname) 9022
+
+  tor:
+    content: |
+      SOCKSPort 127.0.0.1:9020
+      #ControlPort 127.0.0.1:9021
+      Log notice stderr
+      DataDirectory /tor
+      HiddenServiceDir /var/lib/tor/ssh/
+      HiddenServicePort 9022 127.0.0.1:9022
+
+  torsocks:
+    content: |
+      TorAddress 127.0.0.1
+      TorPort 9020
+      OnionAddrRange 127.42.42.0/24
+
+services:
+  autoheal:
+    restart: always
+    image: willfarrell/autoheal
+    environment:
+      - AUTOHEAL_CONTAINER_LABEL=all
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  ssh:
+    build: ./ssh
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    volumes:
+      - $HOME/.ssh:/root/.ssh
+
+  tor:
+    build: ./tor
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    configs:
+      - source: tor
+        target: /etc/tor/torrc
+      - source: torsocks
+        target: /etc/tor/torsocks.conf
+      - source: healthcheck
+        target: /healthcheck.sh
+    volumes:
+      - tor_data:/var/lib/tor
+    healthcheck:
+      test: ["CMD", "bash", "/healthcheck.sh"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  tor_data: {}
